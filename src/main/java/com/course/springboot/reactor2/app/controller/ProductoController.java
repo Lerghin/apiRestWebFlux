@@ -1,0 +1,114 @@
+package com.course.springboot.reactor2.app.controller;
+
+import java.net.URI;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.support.WebExchangeBindException;
+
+import com.course.springboot.reactor2.app.model.Producto;
+import com.course.springboot.reactor2.app.service.ProductoService;
+
+import jakarta.validation.Valid;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+@RestController
+@RequestMapping("api/productos")
+public class ProductoController {
+
+	@Autowired
+	private ProductoService service;
+	
+	@GetMapping
+	public Mono<ResponseEntity<Flux<Producto>>> lista(){
+		return Mono.just(ResponseEntity.ok()
+				.contentType(MediaType.APPLICATION_JSON_UTF8)
+				.body(service.findAll()));
+	}
+	
+	@GetMapping("/{id}")
+	public Mono<ResponseEntity<Producto>> ver(@PathVariable String id){
+	    return service.findById(id).map(p -> ResponseEntity.ok()
+	            .contentType(MediaType.APPLICATION_JSON)
+	            .body(p))
+	            .defaultIfEmpty(ResponseEntity.notFound().build());
+	}
+	
+	
+	@PostMapping
+    public Mono<ResponseEntity<Map<String, Object>>> crear(@Valid @RequestBody Mono<Producto> monoProducto) {
+        Map<String, Object> respuesta = new HashMap<>();
+
+        return monoProducto.flatMap(producto -> {
+            if (producto.getCreateAt() == null) {
+                producto.setCreateAt(new Date());
+            }
+
+            return service.save(producto).map(p -> {
+                respuesta.put("producto", p);
+                respuesta.put("mensaje", "Producto creado con exito");
+                respuesta.put("timestamp", new Date());
+
+                return ResponseEntity
+                    .created(URI.create("/api/productos/".concat(p.getId())))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(respuesta);
+            });
+        }).onErrorResume(WebExchangeBindException.class, e -> {
+            List<String> errores = e.getFieldErrors().stream()
+                .map(fieldError -> String.format("El campo '%s' %s", fieldError.getField(), fieldError.getDefaultMessage()))
+                .collect(Collectors.toList());
+
+            respuesta.put("errors", errores);
+            respuesta.put("timestamp", new Date());
+            respuesta.put("status", HttpStatus.BAD_REQUEST.value());
+
+            return Mono.just(ResponseEntity.badRequest().body(respuesta));
+        });
+    }
+	
+	
+	@PutMapping("/{id}")
+	public Mono<ResponseEntity<Producto>> editar(@RequestBody Producto producto, @PathVariable String id) {
+	    return service.findById(id).flatMap(p -> {
+	        p.setNombre(producto.getNombre());
+	        p.setPrecio(producto.getPrecio());
+	        p.setCategoria(producto.getCategoria());
+	        return service.save(p);
+	    }).map(p -> ResponseEntity.ok()
+	            .contentType(MediaType.APPLICATION_JSON)
+	            .body(p))
+	    .defaultIfEmpty(ResponseEntity.notFound().build());
+	}
+	
+	@DeleteMapping("/{id}")
+	public Mono<ResponseEntity<Object>> eliminar(@PathVariable String id){
+	    return service.findById(id)
+	        .flatMap(p -> service.delete(p)
+	            .then(Mono.just(ResponseEntity.noContent().build()))
+	        ).defaultIfEmpty(ResponseEntity.notFound().build());
+	}
+	
+	
+	
+	
+	
+	
+	
+}
